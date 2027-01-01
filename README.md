@@ -1,7 +1,7 @@
 # Cloudreve 直链云盘 · WorkBuddy 云电脑部署实战教程
 
 > 在 WorkBuddy 云电脑（沙箱）里部署 **Dark-CC 社区版 Cloudreve v4.23.10**，一键变成随时可访问的**在线直链云盘**。
-> 本教程记录了从零搭建到公网可访问的**完整过程 + 13+ 个真实踩坑记录**，跟着做可以少走几小时弯路。
+> 本教程记录了从零搭建到公网可访问的**完整过程 + 14 个真实踩坑记录**，跟着做可以少走几小时弯路。
 >
 > - 原始教程（对接移动云盘版）：[cloudreve对接移动云盘—获取下载直链教程](https://blog.xiaoxinbk.cn/archives/63.html)
 > - 本项目适用场景：**没有云服务器**，手头只有 WorkBuddy 云电脑/沙箱，也想拥有不限空间的直链网盘
@@ -299,7 +299,18 @@ bash start.sh
 - **现象**：SMTP 键全补齐、fromAdress 已填，但发信日志反复报 `EOF, queue will be reset in 10 seconds`；同一授权码用 Python `smtplib.SMTP_SSL` 直连 465 却能发
 - **根因**：这版 Cloudreve 的 `ssl`（隐式 TLS，465 端口）实现有兼容问题，握手阶段被 QQ 服务器断开
 - **解法**：改用 **STARTTLS**——`smtpPort=587` + `smtpEncryption=tls`，实测日志出现 `Email sent to "xxx", title: "[Cloudreve] 激活你的账号"`
-- **注意**：激活邮件里的激活链接是站点地址开头，经发布网关访问时要补上 `?sharecode=...` 才能打开
+- **注意**：激活邮件里的激活链接经发布网关访问时要带 sharecode，否则打开就是「链接不完整」页
+- **一劳永逸**：直接改邮件模板，让链接自带 sharecode（激活链接格式为 `/user/activate_email/{id}?sign=xxx`，自带 query 所以用 `&` 追加）：
+
+```bash
+python3 -c "
+import sqlite3
+con=sqlite3.connect('/workspace/cloudreve/data/cloudreve.db')
+for t in ('mail_activation_template','mail_reset_template'):
+    con.execute(\"update settings set value=replace(value,'{{ .Url }}','{{ .Url }}&sharecode=你的sharecode') where name=?\",(t,))
+con.commit()"
+# 重启后重发激活邮件即可
+```
 
 ### 坑 13：改库后配置「不生效」
 
