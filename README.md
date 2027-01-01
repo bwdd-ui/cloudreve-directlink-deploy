@@ -1,7 +1,7 @@
 # Cloudreve 直链云盘 · WorkBuddy 云电脑部署实战教程
 
 > 在 WorkBuddy 云电脑（沙箱）里部署 **Dark-CC 社区版 Cloudreve v4.23.10**，一键变成随时可访问的**在线直链云盘**。
-> 本教程记录了从零搭建到公网可访问的**完整过程 + 13 个真实踩坑记录**，跟着做可以少走几小时弯路。
+> 本教程记录了从零搭建到公网可访问的**完整过程 + 13+ 个真实踩坑记录**，跟着做可以少走几小时弯路。
 >
 > - 原始教程（对接移动云盘版）：[cloudreve对接移动云盘—获取下载直链教程](https://blog.xiaoxinbk.cn/archives/63.html)
 > - 本项目适用场景：**没有云服务器**，手头只有 WorkBuddy 云电脑/沙箱，也想拥有不限空间的直链网盘
@@ -137,8 +137,8 @@ QQ 邮箱要在网页版「设置 → 账户 → POP3/SMTP 服务」里开启服
 | 键名 | 值（QQ 邮箱示例） |
 |---|---|
 | `smtpHost` | `smtp.qq.com` |
-| `smtpPort` | `465` |
-| `smtpEncryption` | `ssl` |
+| `smtpPort` | `587` |
+| `smtpEncryption` | `tls` |
 | `smtpUser` | `你的QQ邮箱` |
 | `smtpPass` | `授权码` |
 | `smtpAuth` | `true` |
@@ -293,6 +293,13 @@ bash start.sh
 - **根因**：发件人地址的设置键叫 **`fromAdress`**（官方把 Address 拼成了 Adress，少一个 s），默认为空；而且 `smtpAuth`、`smtpAuthType`、`fromAdress` 三个键默认根本不在表里，必须自己插入（插入时 `created_at` 非空约束别忘了）
 - **排查顺序**：① 开 `conf.ini` 的 `Debug = true` 看真实报错（普通模式只有一句 Failed to send）；② 用 `python3 smtplib.SMTP_SSL` 直连 SMTP 验证端口/授权码本身没问题；③ 再回头查应用配置键
 - **解法**：补全 9 个键（见第七节表格），重启进程
+
+### 坑 13.5：配置全对，发信报 `Exception while sending email: EOF`
+
+- **现象**：SMTP 键全补齐、fromAdress 已填，但发信日志反复报 `EOF, queue will be reset in 10 seconds`；同一授权码用 Python `smtplib.SMTP_SSL` 直连 465 却能发
+- **根因**：这版 Cloudreve 的 `ssl`（隐式 TLS，465 端口）实现有兼容问题，握手阶段被 QQ 服务器断开
+- **解法**：改用 **STARTTLS**——`smtpPort=587` + `smtpEncryption=tls`，实测日志出现 `Email sent to "xxx", title: "[Cloudreve] 激活你的账号"`
+- **注意**：激活邮件里的激活链接是站点地址开头，经发布网关访问时要补上 `?sharecode=...` 才能打开
 
 ### 坑 13：改库后配置「不生效」
 
