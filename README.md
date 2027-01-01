@@ -1,7 +1,7 @@
 # Cloudreve 直链云盘 · WorkBuddy 云电脑部署实战教程
 
 > 在 WorkBuddy 云电脑（沙箱）里部署 **Dark-CC 社区版 Cloudreve v4.23.10**，一键变成随时可访问的**在线直链云盘**。
-> 本教程记录了从零搭建到公网可访问的**完整过程 + 10 个真实踩坑记录**，跟着做可以少走几小时弯路。
+> 本教程记录了从零搭建到公网可访问的**完整过程 + 13 个真实踩坑记录**，跟着做可以少走几小时弯路。
 >
 > - 原始教程（对接移动云盘版）：[cloudreve对接移动云盘—获取下载直链教程](https://blog.xiaoxinbk.cn/archives/63.html)
 > - 本项目适用场景：**没有云服务器**，手头只有 WorkBuddy 云电脑/沙箱，也想拥有不限空间的直链网盘
@@ -128,6 +128,93 @@ https://你的域名/f/xxxx/文件名?sharecode=你的sharecode
 - 外发直链：不拼 sharecode 会被网关拦下（403）
 - 已实测：全新浏览器 + 拼 sharecode 的直链，8.6MB APK 完整下载无压力
 
+## 七、邮箱体系：SMTP 发信 + 注册邮箱验证 + 配额
+
+### 1. 配置 QQ 邮箱 SMTP（其他邮箱同理）
+
+QQ 邮箱要在网页版「设置 → 账户 → POP3/SMTP 服务」里开启服务并**生成授权码**（不是 QQ 密码）。Cloudreve 的 SMTP 配置存在 `settings` 表里，需要的键一个都不能少：
+
+| 键名 | 值（QQ 邮箱示例） |
+|---|---|
+| `smtpHost` | `smtp.qq.com` |
+| `smtpPort` | `465` |
+| `smtpEncryption` | `ssl` |
+| `smtpUser` | `你的QQ邮箱` |
+| `smtpPass` | `授权码` |
+| `smtpAuth` | `true` |
+| `smtpAuthType` | `LOGIN` |
+| `fromAdress` | `你的QQ邮箱` ← **注意官方就拼错了（Adress），键名必须照抄** |
+| `fromName` | 发件人显示名（随意，如 `Cloudreve`） |
+
+一键写入脚本（先停进程再改库）：
+
+```bash
+pkill -x cloudreve
+python3 - <<'EOF'
+import sqlite3, datetime
+con = sqlite3.connect('/workspace/cloudreve/data/cloudreve.db')
+ts = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S.000000000 +0800 CST')
+conf = {
+    'smtpHost': 'smtp.qq.com', 'smtpPort': '465', 'smtpEncryption': 'ssl',
+    'smtpUser': '你的QQ邮箱', 'smtpPass': '你的授权码', 'smtpAuth': 'true',
+    'smtpAuthType': 'LOGIN', 'fromAdress': '你的QQ邮箱', 'fromName': 'Cloudreve',
+}
+for k, v in conf.items():
+    con.execute('update settings set value=? where name=?', (v, k))
+    # 键不存在时插入（settings 表 created_at 非空，必须带时间戳）
+    con.execute(
+        'insert into settings (created_at,updated_at,deleted_at,name,value) '
+        'select ?,?,NULL,?,? where not exists (select 1 from settings where name=?)',
+        (ts, ts, k, v, k))
+con.commit()
+EOF
+bash start.sh
+```
+
+验证：开启邮箱验证后注册一个新用户，激活邮件能收到即打通。
+
+### 2. 开启「注册必须邮箱验证」
+
+```bash
+python3 -c "
+import sqlite3
+con=sqlite3.connect('/workspace/cloudreve/data/cloudreve.db')
+con.execute(\"update settings set value='1' where name='email_active'\")
+con.commit()"
+```
+
+`email_active=1` 后，注册接口不再直接建号，而是先发激活邮件（v4 是激活链接制）。**测试发信是否成功的小技巧**：用「邮箱+后缀」注册（如 `123456+test@qq.com`，QQ 邮箱会投递到同一收件箱），能看到激活邮件就说明 SMTP 全链路 OK，测完把未激活的测试号删掉即可。
+
+### 3. 用户组配额
+
+普通用户默认 1G（`groups` 表 `max_storage`，单位字节）。按需调整（改完重启）：
+
+```bash
+python3 -c "
+import sqlite3
+con=sqlite3.connect('/workspace/cloudreve/data/cloudreve.db')
+con.execute('update groups set max_storage=1073741824 where id=2')  # id=2 是 User 组，1GB
+con.commit()"
+```
+
+### 4. 修改管理员账号邮箱 / 密码
+
+- 改邮箱：直接改库最稳（`update users set email='新邮箱' where id=1`）
+- 改密码：**管理 API 是个坑**——`PUT /api/v4/admin/user/1` 传 `password` 或 `new_password` 都返回 200 但**实际不生效**。Cloudreve v4 的密码存储格式是 `盐:sha256(密码+盐)`（32 位十六进制盐），直接算好写库最快：
+
+```bash
+pkill -x cloudreve
+python3 - <<'EOF'
+import sqlite3, hashlib, secrets
+con = sqlite3.connect('/workspace/cloudreve/data/cloudreve.db')
+salt = secrets.token_hex(16)
+newhash = hashlib.sha256('你的新密码'.encode() + salt.encode()).hexdigest()
+con.execute('update users set password=? where id=1', (salt + ':' + newhash,))
+con.commit()
+EOF
+bash start.sh
+```
+
 ---
 
 ## 踩坑大全（精华，按踩到的时间顺序）
@@ -192,6 +279,26 @@ https://你的域名/f/xxxx/文件名?sharecode=你的sharecode
 - **现象**：执行 `pkill -f xxx` 整个终端命令直接 SIGTERM
 - **根因**：bash 工具的命令行里含有匹配串本身（比如后续 `--start-cmd` 参数里也写了 `xxx`），pkill 把自己的 shell 杀了
 - **解法**：用 `pkill -x 精确进程名` / `fuser -k 端口/tcp`，或把杀进程和含关键字的命令拆成两步执行
+
+### 坑 11：管理 API 改密码「假成功」
+
+- **现象**：`PUT /api/v4/admin/user/1` 传 `password` / `new_password` 都返回 `code:0`，但新密码登录不上、旧密码依然有效
+- **根因**：该接口对密码字段不生效（可能需要完整的用户对象+特定字段组合，文档缺失），纯踩
+- **解法**：直接改库。先看 `users.password` 的格式（`盐:哈希`，实测 `sha256(密码+盐)`），用 `secrets.token_hex(16)` 生成新盐算哈希写回（见上文「修改管理员账号密码」）
+- **附**：调试 API 假成功的通用套路——先 GET 完整对象再按原样 PUT 回去，只改动需要的字段；不行就找哈希算法直接改库
+
+### 坑 12：SMTP 发信报 `failed to parse mail address "\"Cloudreve\" <>"`
+
+- **现象**：配置完 smtpHost/Port/User/Pass，注册时报「Failed to send activation email」，Debug 模式下看到发件人地址是 `"Cloudreve" <>`——**地址是空的**
+- **根因**：发件人地址的设置键叫 **`fromAdress`**（官方把 Address 拼成了 Adress，少一个 s），默认为空；而且 `smtpAuth`、`smtpAuthType`、`fromAdress` 三个键默认根本不在表里，必须自己插入（插入时 `created_at` 非空约束别忘了）
+- **排查顺序**：① 开 `conf.ini` 的 `Debug = true` 看真实报错（普通模式只有一句 Failed to send）；② 用 `python3 smtplib.SMTP_SSL` 直连 SMTP 验证端口/授权码本身没问题；③ 再回头查应用配置键
+- **解法**：补全 9 个键（见第七节表格），重启进程
+
+### 坑 13：改库后配置「不生效」
+
+- **现象**：明明 update 成功了，行为还是老样子
+- **根因**：Cloudreve 启动时把 settings 读进内存，改库不重启等于没改；`conf.ini` 里部分配置（如 `SiteURL`）也会被数据库同名设置覆盖
+- **解法**：改库后必须重启进程；遇到「conf.ini 改了没用」优先怀疑数据库里同名设置
 
 ## 常见问题 FAQ
 
